@@ -248,7 +248,9 @@ export default function RelationshipGraph({ graph, hops = 1, centerId, onNode, o
   const posRef = useRef<Record<string, Point>>({});
   const dragRef = useRef<{ id: number; startX: number; startY: number; offX: number; offY: number; moved: boolean } | null>(null);
   const suppressClick = useRef(0);
-  posRef.current = positions;
+  useEffect(() => {
+    posRef.current = positions;
+  }, [positions]);
 
   const scenePoint = (clientX: number, clientY: number) => {
     const scene = sceneRef.current;
@@ -312,15 +314,16 @@ export default function RelationshipGraph({ graph, hops = 1, centerId, onNode, o
     if (!drag || drag.id !== id) return;
     if (drag.moved) {
       commitNode(id);
-      suppressClick.current = Date.now() + 320;
+      // 用事件时间戳抑制拖拽结束后的误触点击，避免在渲染函数中读取系统时间
+      suppressClick.current = event.timeStamp + 320;
     }
     dragRef.current = null;
     setDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  const activate = (node: GNode, ring: Ring) => {
-    if (Date.now() < suppressClick.current) return;
+  const activate = (node: GNode, ring: Ring, clickedAt: number) => {
+    if (clickedAt < suppressClick.current) return;
     if (ring === 0) onNode(node);
     else onFocus?.(node.id);
   };
@@ -328,7 +331,7 @@ export default function RelationshipGraph({ graph, hops = 1, centerId, onNode, o
   const keyActivate = (event: ReactKeyboardEvent<SVGGElement>, action: () => void) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
-    if (Date.now() < suppressClick.current) return;
+    if (event.timeStamp < suppressClick.current) return;
     action();
   };
 
@@ -414,7 +417,7 @@ export default function RelationshipGraph({ graph, hops = 1, centerId, onNode, o
                       className={`kb-person ${ring === 0 ? 'ego' : ''}${ring === 0 ? ' cat-none' : ` ${nodeCatClass(cat)}`}${dim ? ' dim' : ''}`}
                       style={{ transform: `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px)` }}
                       tabIndex={0} role="button" aria-label={ring === 0 ? `查看 ${n.name} 档案` : `以 ${n.name} 为中心重建图谱`}
-                      onClick={() => activate(n, ring)} onKeyDown={event => keyActivate(event, () => activate(n, ring))}
+                      onClick={event => activate(n, ring, event.timeStamp)} onKeyDown={event => keyActivate(event, () => activate(n, ring, event.timeStamp))}
                       onPointerDown={event => onPointerDown(event, n.id)} onPointerMove={event => onPointerMove(event, n.id)}
                       onPointerUp={event => onPointerUp(event, n.id)} onPointerCancel={event => onPointerUp(event, n.id)}>
                       <circle className="kb-halo" r={r + 9} />

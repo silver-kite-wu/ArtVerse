@@ -41,6 +41,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
                     || path.equals("/api/auth/login")
                     || path.equals("/api/auth/register")
                     || path.equals("/api/auth/refresh")
+                    || path.equals("/api/auth/session")
                     || path.equals("/api/auth/challenge/config")
                     || path.equals("/api/auth/captcha/image")
                     || path.equals("/api/auth/login-by-code")

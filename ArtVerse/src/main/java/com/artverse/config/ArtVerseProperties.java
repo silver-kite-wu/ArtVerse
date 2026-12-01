@@ -118,6 +118,8 @@ public class ArtVerseProperties {
         private int passwordFailureWindowSeconds = 300;
         private int loginIpHardLimit = 100;
         private int loginIpWindowSeconds = 300;
+        private int loginAttemptLimit = 10;
+        private int loginAttemptWindowSeconds = 60;
         private int registerIpLimit = 10;
         private int registerIpWindowSeconds = 3_600;
     }

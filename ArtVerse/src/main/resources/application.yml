@@ -101,6 +101,9 @@ artverse:
       password-failure-window-seconds: 300
       login-ip-hard-limit: 100
       login-ip-window-seconds: 300
+      # 登录失败限流：同一“邮箱 + IP”在窗口内失败次数超过阈值后返回 429 并提示剩余等待时间；成功登录后清零
+      login-attempt-limit: 10
+      login-attempt-window-seconds: 60
       register-ip-limit: 10
       register-ip-window-seconds: 3600
     proxy:

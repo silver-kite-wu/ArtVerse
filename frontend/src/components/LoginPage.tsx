@@ -101,6 +101,7 @@ export default function LoginPage({ onAuthSuccess, variant = 'page', message, on
   const [registerChallengeStatus, setRegisterChallengeStatus] = useState<ChallengeStatus>('idle');
   const [registerChallengeResetSignal, setRegisterChallengeResetSignal] = useState(0);
   const [pwLockHint, setPwLockHint] = useState(false);
+  const [rateLimitHint, setRateLimitHint] = useState('');
   const [loginChallengeRequired, setLoginChallengeRequired] = useState(false);
   const [loginChallengeToken, setLoginChallengeToken] = useState<string | null>(null);
   const [loginChallengeStatus, setLoginChallengeStatus] = useState<ChallengeStatus>('idle');
@@ -180,6 +181,7 @@ export default function LoginPage({ onAuthSuccess, variant = 'page', message, on
     setShowPassword(false);
     setShowConfirmPassword(false);
     setPwLockHint(false);
+    setRateLimitHint('');
     setLoginChallengeRequired(false);
     setLoginChallengeToken(null);
     setLoginChallengeResetSignal((value) => value + 1);
@@ -195,6 +197,8 @@ export default function LoginPage({ onAuthSuccess, variant = 'page', message, on
 
   const handleAuthError = (fallbackMessage: string, err: unknown, currentMode: Mode) => {
     if (err instanceof ApiError) {
+      // 429：命中登录限流时保留剩余等待时间提示，避免只弹出一次 toast 后无从得知原因
+      setRateLimitHint(err.status === 429 ? (err.message || fallbackMessage) : '');
       if (currentMode === 'login' && err.code === PASSWORD_LOGIN_LOCKED_CODE) {
         setPwLockHint(true);
       }
@@ -316,6 +320,7 @@ export default function LoginPage({ onAuthSuccess, variant = 'page', message, on
     }
 
     setLoading(true);
+    setRateLimitHint('');
     try {
       if (registerMode) {
         await registerUser(
@@ -710,6 +715,15 @@ export default function LoginPage({ onAuthSuccess, variant = 'page', message, on
               <p className="text-sm text-text-muted">
                 {PASSWORD_HINT}
               </p>
+            )}
+
+            {rateLimitHint && (
+              <div
+                role="status"
+                className="rounded-[18px] border border-border/80 bg-bg-surface/60 px-4 py-3 text-sm text-text-muted"
+              >
+                {rateLimitHint}
+              </div>
             )}
 
             {pwLockHint && passwordLoginMode && (

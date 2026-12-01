@@ -336,29 +336,37 @@ export default function HomePage({ onSelectStory }: Props) {
   };
 
   const handleCreate = async () => {
-    const title = newTitle.trim() || '未命名故事';
-    const desc = newDesc.trim();
-    const s = await createStory(title, desc);
-    setStories((prev) => [s, ...prev]);
-    setStoryCharFlags((prev) => ({ ...prev, [s.id]: false }));
-    setStoryRefFlags((prev) => ({ ...prev, [s.id]: false }));
-    // Upload cover if selected
-    if (newCoverBase64) {
-      try {
-        const coverPath = await uploadStoryCover(s.id, newCoverBase64);
-        setStories((prev) =>
-          prev.map((st) => (st.id === s.id ? { ...st, cover_image: coverPath } : st))
-        );
-      } catch (err) {
-        console.error('Cover upload failed:', err);
-      }
+    const title = newTitle.trim();
+    if (!title) {
+      toast.warning('请填写小说名称');
+      return;
     }
-    setShowNew(false);
-    setNewTitle('');
-    setNewDesc('');
-    setNewCoverPreview(null);
-    setNewCoverBase64(null);
-    toast.success('故事已创建');
+    const desc = newDesc.trim();
+    try {
+      const s = await createStory(title, desc);
+      setStories((prev) => [s, ...prev]);
+      setStoryCharFlags((prev) => ({ ...prev, [s.id]: false }));
+      setStoryRefFlags((prev) => ({ ...prev, [s.id]: false }));
+      // Upload cover if selected
+      if (newCoverBase64) {
+        try {
+          const coverPath = await uploadStoryCover(s.id, newCoverBase64);
+          setStories((prev) =>
+            prev.map((st) => (st.id === s.id ? { ...st, cover_image: coverPath } : st))
+          );
+        } catch (err) {
+          console.error('Cover upload failed:', err);
+        }
+      }
+      setShowNew(false);
+      setNewTitle('');
+      setNewDesc('');
+      setNewCoverPreview(null);
+      setNewCoverBase64(null);
+      toast.success('故事已创建');
+    } catch (err) {
+      toast.error('创建失败: ' + (errorMessage(err) || '未知错误'));
+    }
   };
 
   const handleDelete = async (id: number) => {
@@ -409,12 +417,21 @@ export default function HomePage({ onSelectStory }: Props) {
 
   const saveEdit = async () => {
     if (editingId === null) return;
-    const updated = await updateStory(editingId, {
-      title: editTitle.trim() || '未命名故事',
-      description: editDesc.trim(),
-    });
-    setStories((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    setEditingId(null);
+    const title = editTitle.trim();
+    if (!title) {
+      toast.warning('请填写小说名称');
+      return;
+    }
+    try {
+      const updated = await updateStory(editingId, {
+        title,
+        description: editDesc.trim(),
+      });
+      setStories((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setEditingId(null);
+    } catch (err) {
+      toast.error('保存失败: ' + (errorMessage(err) || '未知错误'));
+    }
   };
 
   const handleCoverClick = (storyId: number) => {
@@ -612,7 +629,8 @@ export default function HomePage({ onSelectStory }: Props) {
                 </button>
                 <button
                   onClick={handleCreate}
-                  className="studio-button studio-button-primary"
+                  disabled={!newTitle.trim()}
+                  className="studio-button studio-button-primary disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   创建
                 </button>
@@ -706,7 +724,8 @@ export default function HomePage({ onSelectStory }: Props) {
                         </button>
                         <button
                           onClick={saveEdit}
-                          className="p-1.5 text-accent hover:text-accent-hover"
+                          disabled={!editTitle.trim()}
+                          className="p-1.5 text-accent hover:text-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Check size={14} />
                         </button>

@@ -25,7 +25,9 @@ export default function PermissionModeSwitcher({ disabled, onModeChange }: Permi
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const modeChangeRef = useRef(onModeChange);
-  modeChangeRef.current = onModeChange;
+  useEffect(() => {
+    modeChangeRef.current = onModeChange;
+  }, [onModeChange]);
 
   useEffect(() => {
     let alive = true;

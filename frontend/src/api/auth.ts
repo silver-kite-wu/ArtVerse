@@ -138,10 +138,17 @@ export async function hydrateAuthSession(): Promise<boolean> {
   if (!sessionBootstrapPromise) {
     sessionBootstrapPromise = (async () => {
       try {
-        await fetchAndCacheUser();
-        clearLegacyAuthStorage();
-        return true;
-      } catch {
+        // 可选鉴权探测：游客同样得到 200，避免首屏产生 401 控制台噪音
+        const session = await fetchSessionState();
+        if (session.authenticated && session.user) {
+          cacheUser(session.user);
+          clearLegacyAuthStorage();
+          return true;
+        }
+        if (!session.refreshable) {
+          clearAuth();
+          return false;
+        }
         const refreshed = await tryRefreshToken();
         if (!refreshed) {
           clearAuth();
@@ -155,6 +162,9 @@ export async function hydrateAuthSession(): Promise<boolean> {
           notifyAuthExpired();
           return false;
         }
+      } catch {
+        clearAuth();
+        return false;
       }
     })();
   }
@@ -166,6 +176,25 @@ export async function hydrateAuthSession(): Promise<boolean> {
       sessionBootstrapPromise = null;
     }
   }
+}
+
+interface SessionState {
+  authenticated: boolean;
+  user: UserInfo | null;
+  refreshable: boolean;
+}
+
+async function fetchSessionState(): Promise<SessionState> {
+  const res = await fetch(`${BASE}/api/auth/session`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw await toApiError(res);
+  const payload = await readApiData<{ authenticated?: boolean; user?: UserInfo | null; refreshable?: boolean }>(res);
+  return {
+    authenticated: Boolean(payload?.authenticated),
+    user: payload?.user ?? null,
+    refreshable: Boolean(payload?.refreshable),
+  };
 }
 
 async function tryRefreshToken(): Promise<boolean> {

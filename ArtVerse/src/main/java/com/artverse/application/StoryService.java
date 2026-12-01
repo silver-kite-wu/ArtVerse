@@ -45,12 +45,13 @@ public class StoryService {
 
     @Transactional
     public Story create(String title, String description) {
+        String normalizedTitle = requireTitle(title);
         Long userId = currentUserId();
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(404, "User not found"));
 
         Story story = new Story();
-        story.setTitle(title);
+        story.setTitle(normalizedTitle);
         story.setDescription(description);
         story.setUser(user);
         story = storyRepository.save(story);
@@ -66,7 +67,7 @@ public class StoryService {
     @Transactional
     public Story update(Long id, String title, String description, String characterProfiles) {
         Story story = getRequired(id);
-        if (title != null) story.setTitle(title);
+        if (title != null) story.setTitle(requireTitle(title));
         if (description != null) story.setDescription(description);
         if (characterProfiles != null) story.setCharacterProfiles(characterProfiles);
         return storyRepository.save(story);
@@ -158,6 +159,14 @@ public class StoryService {
                 }
             }
         }
+    }
+
+    private String requireTitle(String title) {
+        String normalized = title == null ? "" : title.trim();
+        if (normalized.isEmpty()) {
+            throw new BusinessException(400, "故事名称不能为空");
+        }
+        return normalized;
     }
 
     private Long currentUserId() {

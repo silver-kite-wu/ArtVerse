@@ -103,6 +103,16 @@ class StoryServicePublishFormatTest {
         assertThat(error.getMessage()).isEqualTo("Invalid publication format");
     }
 
+    @Test
+    void creatingStoryWithBlankTitleIsRejected() {
+        BusinessException error = catchThrowableOfType(
+                () -> service.create("   ", "一段描述"),
+                BusinessException.class);
+
+        assertThat(error.getStatus()).isEqualTo(400);
+        assertThat(error.getMessage()).isEqualTo("故事名称不能为空");
+    }
+
     private void stubCurrentStory(Story story) {
         when(storyRepository.findByIdAndUserIdWithChaptersAndGroups(7L, 99L))
                 .thenReturn(Optional.of(story));

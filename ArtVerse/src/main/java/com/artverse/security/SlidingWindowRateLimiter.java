@@ -24,6 +24,15 @@ public class SlidingWindowRateLimiter {
             return redis.call('ZCARD', KEYS[1])
             """, Long.class);
 
+    private static final DefaultRedisScript<Long> REMAINING_SECONDS_SCRIPT = new DefaultRedisScript<>("""
+            redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
+            local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+            if #oldest == 0 then return 0 end
+            local remaining = math.ceil((tonumber(oldest[2]) + tonumber(ARGV[2]) - tonumber(ARGV[3])) / 1000)
+            if remaining < 1 then return 1 end
+            return remaining
+            """, Long.class);
+
     private final StringRedisTemplate redisTemplate;
 
     public RateLimitResult incrementAndCheck(String key, int windowSeconds, int maxRequests) {
@@ -54,6 +63,19 @@ public class SlidingWindowRateLimiter {
                 String.valueOf(windowStart)
         );
         return count == null ? 0L : count;
+    }
+
+    /** 距最早一次窗口内请求滑出窗口（即限流放宽）还需等待的秒数，无记录时返回 0 */
+    public long remainingSeconds(String key, int windowSeconds) {
+        long now = System.currentTimeMillis();
+        Long remaining = redisTemplate.execute(
+                REMAINING_SECONDS_SCRIPT,
+                List.of(key),
+                String.valueOf(now - windowSeconds * 1000L),
+                String.valueOf(windowSeconds * 1000L),
+                String.valueOf(now)
+        );
+        return remaining == null ? 0L : remaining;
     }
 
     public void clear(String key) {

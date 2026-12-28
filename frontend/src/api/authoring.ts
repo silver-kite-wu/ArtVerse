@@ -60,7 +60,7 @@ export interface Chapter {
 }
 
 
-export async function createStory(title: string = 'Untitled Story', description: string = ''): Promise<Story> {
+export async function createStory(title: string, description: string = ''): Promise<Story> {
   const res = await authFetch(`${BASE}/api/stories`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -86,6 +86,14 @@ public class RefreshTokenService {
         }
     }
 
+    /** 仅校验 refresh token 是否仍然有效，不消费（用于会话探测，避免无效 cookie 触发 401 续期） */
+    public boolean isActive(String token) {
+        if (token == null || token.isBlank()) {
+            return false;
+        }
+        return redis.opsForValue().get(tokenKey(hash(token))) != null;
+    }
+
     public long getTimeoutSeconds() {
         return refreshTokenTimeoutSeconds;
     }

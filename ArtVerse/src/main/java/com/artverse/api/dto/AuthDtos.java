@@ -103,6 +103,13 @@ public class AuthDtos {
     public record CaptchaImageResponse(String captchaId, String image) {
     }
 
+    /**
+     * 会话探测结果（可选鉴权，未登录也返回 200）：
+     * authenticated=false 且 refreshable=false 表示游客，前端无需再发请求探测。
+     */
+    public record SessionResponse(boolean authenticated, UserInfo user, boolean refreshable) {
+    }
+
     public record UserInfo(Long id, String username, String email, String avatarUrl) {
         public static UserInfo from(com.artverse.domain.User user) {
             String key = user.getAvatarKey();

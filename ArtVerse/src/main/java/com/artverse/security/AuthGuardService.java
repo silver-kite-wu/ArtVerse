@@ -55,8 +55,8 @@ public class AuthGuardService {
 
     /**
      * 登录入口（密码登录与邮箱验证码登录共用）：
-     * 不再要求图形验证码，仅保留 IP 维度硬限流；
-     * 密码错误锁定由 PasswordLoginGuard 语义（AuthRiskService）在 Controller 层执行。
+     * 入口仅执行 IP 维度硬限流；失败尝试的“邮箱 + IP”限流与密码错误锁定
+     * 分别由 AuthRiskService 在失败回调中执行。
      */
     public void enforceLoginRisk(String username, HttpServletRequest request) {
         String clientIp = clientIpResolver.resolve(request);
@@ -65,6 +65,16 @@ public class AuthGuardService {
 
     public void recordPasswordFailure(String username) {
         authRiskService.recordPasswordFailure(normalize(username));
+    }
+
+    /** 记录一次失败登录（邮箱 + IP 双维度），超限返回剩余等待秒数，否则返回 0 */
+    public long recordLoginAttemptFailure(String username, HttpServletRequest request) {
+        return authRiskService.recordLoginFailure(normalize(username), clientIpResolver.resolve(request));
+    }
+
+    /** 登录成功后清空邮箱 + IP 失败计数 */
+    public void clearLoginAttempts(String username, HttpServletRequest request) {
+        authRiskService.clearLoginFailures(normalize(username), clientIpResolver.resolve(request));
     }
 
     /** 密码失败达到挑战阈值（未锁定）时，要求附加图形验证码 */

@@ -9,9 +9,12 @@ import com.artverse.api.dto.AuthDtos.LoginByCodeRequest;
 import com.artverse.api.dto.AuthDtos.LoginRequest;
 import com.artverse.api.dto.AuthDtos.ResetPasswordRequest;
 import com.artverse.api.dto.AuthDtos.RegisterRequest;
+import com.artverse.api.dto.AuthDtos.SessionResponse;
+import com.artverse.api.dto.AuthDtos.UserInfo;
 import com.artverse.api.dto.AuthDtos.VerifyResetCodeRequest;
 import com.artverse.api.dto.AuthDtos.VerifyResetCodeResponse;
 import com.artverse.application.AuthService;
+import com.artverse.application.CurrentUserService;
 import com.artverse.application.RefreshTokenService;
 import com.artverse.application.RefreshTokenService.Consumption;
 import com.artverse.application.RefreshTokenService.ConsumptionStatus;
@@ -43,6 +46,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final CurrentUserService currentUserService;
     private final RefreshTokenService refreshTokenService;
     private final AuthCookieService authCookieService;
     private final AuthGuardService authGuardService;
@@ -58,6 +62,29 @@ public class AuthController {
                         authGuardService.siteKey(),
                         authGuardService.requiresRegistrationChallenge()
                 ));
+    }
+
+    /**
+     * 会话探测（可选鉴权）：未登录时同样返回 200，避免游客首屏出现 401 控制台噪音。
+     * refreshable 表示浏览器持有 refresh cookie，前端据此决定是否需要续期请求。
+     */
+    @GetMapping("/session")
+    public ResponseEntity<SessionResponse> session(HttpServletRequest request) {
+        boolean authenticated = StpUtil.isLogin();
+        UserInfo userInfo = null;
+        if (authenticated) {
+            try {
+                userInfo = UserInfo.from(currentUserService.requireCurrentUser());
+            } catch (RuntimeException ex) {
+                authenticated = false;
+            }
+        }
+        String refreshToken = authCookieService.readRefreshToken(request);
+        // 只对仍然有效的 refresh token 报告可续期，失效 cookie 不再触发一次 401 续期请求
+        boolean refreshable = !authenticated && refreshTokenService.isActive(refreshToken);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new SessionResponse(authenticated, userInfo, refreshable));
     }
 
     @GetMapping("/captcha/image")
@@ -86,7 +113,6 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    @RateLimit(windowSeconds = 60, maxRequests = 10, key = "login")
     public ResponseEntity<AuthResponse> login(
             @Valid @RequestBody LoginRequest req,
             HttpServletRequest request,
@@ -107,6 +133,7 @@ public class AuthController {
         try {
             User user = authService.login(req.email(), req.password());
             authGuardService.clearPasswordFailures(req.email());
+            authGuardService.clearLoginAttempts(req.email(), request);
             StpUtil.login(user.getId(), "PC");
             String refreshToken = refreshTokenService.issue(user.getId());
             authCookieService.writeRefreshCookie(response, refreshToken, refreshTokenService.getTimeoutSeconds());
@@ -115,6 +142,13 @@ public class AuthController {
         } catch (BusinessException ex) {
             if (ex.getStatus() == 401) {
                 authGuardService.recordPasswordFailure(req.email());
+                // 失败尝试按“邮箱 + IP”双维度限流；超限时返回剩余等待秒数，避免静默拒绝
+                long retryAfterSeconds = authGuardService.recordLoginAttemptFailure(req.email(), request);
+                if (retryAfterSeconds > 0) {
+                    throw BusinessException.withCode(429,
+                            "登录尝试过于频繁，请在 " + retryAfterSeconds + " 秒后重试",
+                            AuthErrorCodes.AUTH_RATE_LIMITED);
+                }
                 // 错误次数已达挑战阈值时，在凭据错误响应上标记 40301，引导前端追加图形验证码
                 if (authGuardService.requiresPasswordChallenge(req.email())) {
                     throw BusinessException.withCode(401, "邮箱或密码错误，请完成图形验证码后重试",
@@ -126,14 +160,27 @@ public class AuthController {
     }
 
     @PostMapping("/login-by-code")
-    @RateLimit(windowSeconds = 60, maxRequests = 10, key = "login-code")
     public ResponseEntity<AuthResponse> loginByCode(
             @Valid @RequestBody LoginByCodeRequest req,
             HttpServletRequest request,
             HttpServletResponse response
     ) {
         authGuardService.enforceLoginRisk(req.email(), request);
-        User user = authService.loginByCode(req.email(), req.code());
+        User user;
+        try {
+            user = authService.loginByCode(req.email(), req.code());
+        } catch (BusinessException ex) {
+            if (ex.getStatus() == 401) {
+                long retryAfterSeconds = authGuardService.recordLoginAttemptFailure(req.email(), request);
+                if (retryAfterSeconds > 0) {
+                    throw BusinessException.withCode(429,
+                            "登录尝试过于频繁，请在 " + retryAfterSeconds + " 秒后重试",
+                            AuthErrorCodes.AUTH_RATE_LIMITED);
+                }
+            }
+            throw ex;
+        }
+        authGuardService.clearLoginAttempts(req.email(), request);
         StpUtil.login(user.getId(), "PC");
         String refreshToken = refreshTokenService.issue(user.getId());
         authCookieService.writeRefreshCookie(response, refreshToken, refreshTokenService.getTimeoutSeconds());

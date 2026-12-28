@@ -23,10 +23,34 @@ public class AuthRiskService {
     /** 仅做 IP 维度硬限流：超过 login-ip-hard-limit 直接 429 */
     public void enforceLoginIpLimit(String clientIp) {
         ArtVerseProperties.Risk risk = properties.getAuth().getRisk();
-        long ipCount = rateLimiter.increment(key("login-ip", clientIp), risk.getLoginIpWindowSeconds());
+        String redisKey = key("login-ip", clientIp);
+        long ipCount = rateLimiter.increment(redisKey, risk.getLoginIpWindowSeconds());
         if (ipCount > risk.getLoginIpHardLimit()) {
-            throw BusinessException.withCode(429, "登录请求过于频繁，请稍后重试", AuthErrorCodes.AUTH_RATE_LIMITED);
+            long retryAfterSeconds = rateLimiter.remainingSeconds(redisKey, risk.getLoginIpWindowSeconds());
+            throw BusinessException.withCode(429,
+                    "登录请求过于频繁，请在 " + Math.max(1, retryAfterSeconds) + " 秒后重试",
+                    AuthErrorCodes.AUTH_RATE_LIMITED);
         }
+    }
+
+    /**
+     * 登录失败限流：按“邮箱 + IP”双维度窗口计数，避免同一出口 IP 下其他用户被连带拦截。
+     * 返回需要等待的秒数；未超限返回 0。
+     */
+    public long recordLoginFailure(String username, String clientIp) {
+        ArtVerseProperties.Risk risk = properties.getAuth().getRisk();
+        int windowSeconds = risk.getLoginAttemptWindowSeconds();
+        String redisKey = key("login-attempt", normalize(username) + "|" + normalize(clientIp));
+        long count = rateLimiter.increment(redisKey, windowSeconds);
+        if (count <= risk.getLoginAttemptLimit()) {
+            return 0L;
+        }
+        return Math.max(1L, rateLimiter.remainingSeconds(redisKey, windowSeconds));
+    }
+
+    /** 登录成功后清空“邮箱 + IP”失败计数，正确凭据不再受此前错误尝试影响 */
+    public void clearLoginFailures(String username, String clientIp) {
+        rateLimiter.clear(key("login-attempt", normalize(username) + "|" + normalize(clientIp)));
     }
 
     /** 记录一次密码登录失败：窗口期内累计，用于分级防爆破 */

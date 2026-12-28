@@ -5,7 +5,9 @@ import cn.dev33.satoken.stp.StpUtil;
 import com.artverse.api.dto.AuthDtos.ChallengeConfigResponse;
 import com.artverse.api.dto.AuthDtos.LoginRequest;
 import com.artverse.api.dto.AuthDtos.RegisterRequest;
+import com.artverse.api.dto.AuthDtos.SessionResponse;
 import com.artverse.application.AuthService;
+import com.artverse.application.CurrentUserService;
 import com.artverse.application.RefreshTokenService;
 import com.artverse.application.RefreshTokenService.Consumption;
 import com.artverse.common.BusinessException;
@@ -45,6 +47,8 @@ class AuthControllerTest {
 
     @Mock
     private AuthService authService;
+    @Mock
+    private CurrentUserService currentUserService;
     @Mock
     private RefreshTokenService refreshTokenService;
     @Mock
@@ -92,6 +96,62 @@ class AuthControllerTest {
         assertThat(result.getBody()).isEqualTo(new CaptchaImageResponse("captcha-uuid", "data:image/png;base64,abc"));
     }
 
+    @Test
+    @DisplayName("session probe returns 200 for guests without a refresh cookie")
+    void sessionForGuest() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        stpUtil.when(StpUtil::isLogin).thenReturn(false);
+
+        ResponseEntity<SessionResponse> result = controller.session(request);
+
+        assertThat(result.getStatusCode().value()).isEqualTo(200);
+        assertThat(result.getBody()).isEqualTo(new SessionResponse(false, null, false));
+    }
+
+    @Test
+    @DisplayName("session probe reports a refreshable guest when the refresh cookie exists")
+    void sessionForRefreshableGuest() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        stpUtil.when(StpUtil::isLogin).thenReturn(false);
+        when(authCookieService.readRefreshToken(request)).thenReturn("refresh-token");
+        when(refreshTokenService.isActive("refresh-token")).thenReturn(true);
+
+        ResponseEntity<SessionResponse> result = controller.session(request);
+
+        assertThat(result.getBody()).isEqualTo(new SessionResponse(false, null, true));
+    }
+
+    @Test
+    @DisplayName("session probe stays silent for a guest whose refresh cookie is no longer valid")
+    void sessionForStaleRefreshCookie() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        stpUtil.when(StpUtil::isLogin).thenReturn(false);
+        when(authCookieService.readRefreshToken(request)).thenReturn("stale-token");
+
+        ResponseEntity<SessionResponse> result = controller.session(request);
+
+        assertThat(result.getBody()).isEqualTo(new SessionResponse(false, null, false));
+    }
+
+    @Test
+    @DisplayName("session probe returns the cached user for a logged-in session")
+    void sessionForLoggedInUser() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        User user = new User();
+        user.setId(3L);
+        user.setUsername("alice");
+        user.setEmail("alice@example.com");
+        stpUtil.when(StpUtil::isLogin).thenReturn(true);
+        when(currentUserService.requireCurrentUser()).thenReturn(user);
+
+        ResponseEntity<SessionResponse> result = controller.session(request);
+
+        assertThat(result.getBody().authenticated()).isTrue();
+        assertThat(result.getBody().refreshable()).isFalse();
+        assertThat(result.getBody().user().id()).isEqualTo(3L);
+        assertThat(result.getBody().user().username()).isEqualTo("alice");
+    }
+
     @Nested
     @DisplayName("login")
     class Login {
@@ -117,6 +177,7 @@ class AuthControllerTest {
 
             verify(authGuardService).enforceLoginRisk("alice@example.com", request);
             verify(authGuardService).clearPasswordFailures("alice@example.com");
+            verify(authGuardService).clearLoginAttempts("alice@example.com", request);
             stpUtil.verify(() -> StpUtil.login(9L, "PC"));
             verify(authCookieService).writeRefreshCookie(response, "refresh-token", 43_200L);
             assertThat(result.getBody().authenticated()).isTrue();
@@ -130,6 +191,7 @@ class AuthControllerTest {
             MockHttpServletResponse response = new MockHttpServletResponse();
             when(authGuardService.isPasswordLoginLocked("alice@example.com")).thenReturn(false);
             when(authGuardService.requiresPasswordChallenge("alice@example.com")).thenReturn(false);
+            when(authGuardService.recordLoginAttemptFailure("alice@example.com", request)).thenReturn(0L);
             when(authService.login("alice@example.com", "wrong-password"))
                     .thenThrow(new BusinessException(401, "邮箱或密码错误"));
 
@@ -138,7 +200,49 @@ class AuthControllerTest {
                     .hasMessageContaining("邮箱或密码错误");
 
             verify(authGuardService).recordPasswordFailure("alice@example.com");
+            verify(authGuardService).recordLoginAttemptFailure("alice@example.com", request);
             verify(authCookieService, never()).writeRefreshCookie(any(HttpServletResponse.class), any(), any(Long.class));
+        }
+
+        @Test
+        @DisplayName("returns 429 with the remaining wait time when failed attempts exceed the limit")
+        void rateLimitedAfterTooManyFailures() {
+            MockHttpServletRequest request = new MockHttpServletRequest();
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            when(authGuardService.isPasswordLoginLocked("alice@example.com")).thenReturn(false);
+            when(authGuardService.requiresPasswordChallenge("alice@example.com")).thenReturn(false);
+            when(authGuardService.recordLoginAttemptFailure("alice@example.com", request)).thenReturn(42L);
+            when(authService.login("alice@example.com", "wrong-password"))
+                    .thenThrow(new BusinessException(401, "邮箱或密码错误"));
+
+            assertThatThrownBy(() -> controller.login(new LoginRequest("alice@example.com", "wrong-password", null), request, response))
+                    .isInstanceOf(BusinessException.class)
+                    .matches(ex -> ((BusinessException) ex).getStatus() == 429)
+                    .matches(ex -> Integer.valueOf(AuthErrorCodes.AUTH_RATE_LIMITED).equals(((BusinessException) ex).getCode()))
+                    .hasMessageContaining("42");
+        }
+
+        @Test
+        @DisplayName("a correct password still succeeds after earlier failures when under the limit")
+        void successAfterEarlierFailures() {
+            MockHttpServletRequest request = new MockHttpServletRequest();
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            User user = new User();
+            user.setId(9L);
+            user.setUsername("alice");
+            when(authGuardService.isPasswordLoginLocked("alice@example.com")).thenReturn(false);
+            when(authGuardService.requiresPasswordChallenge("alice@example.com")).thenReturn(false);
+            when(authService.login("alice@example.com", "SecurePass123")).thenReturn(user);
+            when(refreshTokenService.issue(9L)).thenReturn("refresh-token");
+            when(refreshTokenService.getTimeoutSeconds()).thenReturn(43_200L);
+            SaTokenInfo tokenInfo = new SaTokenInfo();
+            tokenInfo.setTokenTimeout(3_600);
+            stpUtil.when(StpUtil::getTokenInfo).thenReturn(tokenInfo);
+
+            var result = controller.login(new LoginRequest("alice@example.com", "SecurePass123", null), request, response);
+
+            assertThat(result.getBody().authenticated()).isTrue();
+            verify(authGuardService).clearLoginAttempts("alice@example.com", request);
         }
 
         @Test
@@ -188,6 +292,7 @@ class AuthControllerTest {
             when(authGuardService.isPasswordLoginLocked("alice@example.com")).thenReturn(false);
             // 入口检查时尚未达到阈值，记录失败后达到 → catch 中标记 40301
             when(authGuardService.requiresPasswordChallenge("alice@example.com")).thenReturn(false, true);
+            when(authGuardService.recordLoginAttemptFailure("alice@example.com", request)).thenReturn(0L);
             when(authService.login("alice@example.com", "wrong-password"))
                     .thenThrow(new BusinessException(401, "邮箱或密码错误"));
 
